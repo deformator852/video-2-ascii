@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ascii.cam — video to ASCII</title>
+<meta name="theme-color" content="#0b0c10">
+<meta name="description" content="Turn video, photos and your webcam into colored ASCII. Works offline.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><b>ascii_edit.py</b><span class="muted">— runs in your browser, no server</span></div>
+  <div class="bar-actions">
+    <button id="install" class="btn" hidden>Install</button>
+    <label class="btn">
+      <input id="file" type="file" accept="video/*,image/*" hidden>Open file
+    </label>
+    <button id="cam" class="btn">Webcam</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="stage" id="stage">
+    <canvas id="out"></canvas>
+    <div class="drop" id="drop">
+      <pre class="drop-art">
+  ┌──────────────────────────────┐
+  │    drop a video or photo     │
+  │   here · mp4 webm mov · jpg  │
+  └──────────────────────────────┘</pre>
+      <p class="muted">Your file never leaves the browser: everything renders on the GPU.</p>
+    </div>
+    <div class="transport" id="transport" hidden>
+      <button id="play" class="icon" title="Space">▶</button>
+      <input id="seek" type="range" min="0" max="1000" value="0">
+      <span id="time" class="muted">0:00 / 0:00</span>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <h2>// render</h2>
+    <div class="row"><label>Columns <output id="colsV"></output></label><input id="cols" type="range" min="40" max="320" step="2" value="150"></div>
+    <div class="row"><label>Char height <output id="aspectV"></output></label><input id="aspect" type="range" min="1" max="2.4" step="0.05" value="1.7"></div>
+    <div class="row"><label>Character set</label>
+      <select id="rampPreset">
+        <option value=" .-:=+*LCQ0#@">letters</option>
+        <option value=" .:-=+*#%@">classic</option>
+        <option value=" .'`^&quot;,:;Il!i><~+_-?][}{1)(|\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&amp;8%B@$">dense</option>
+        <option value=" ░▒▓█">blocks</option>
+        <option value=" 01">binary</option>
+        <option value=" ·•●">dots</option>
+        <option value="custom">custom…</option>
+      </select>
+      <input id="ramp" type="text" spellcheck="false" value=" .-:=+*LCQ0#@">
+    </div>
+    <div class="row check"><label><input id="bold" type="checkbox" checked> Bold</label><label><input id="invert" type="checkbox"> Invert</label></div>
+
+    <h2>// tone</h2>
+    <div class="row"><label>Contrast <output id="contrastV"></output></label><input id="contrast" type="range" min="0.3" max="3" step="0.05" value="1.35"></div>
+    <div class="row"><label>Brightness <output id="brightV"></output></label><input id="bright" type="range" min="-0.5" max="0.5" step="0.01" value="0.04"></div>
+    <div class="row"><label>Gamma <output id="gammaV"></output></label><input id="gamma" type="range" min="0.4" max="2.5" step="0.05" value="1.1"></div>
+    <div class="row"><label>Saturation <output id="satV"></output></label><input id="sat" type="range" min="0" max="2.5" step="0.05" value="1.3"></div>
+
+    <h2>// color</h2>
+    <div class="modes" id="modes">
+      <button data-mode="0" class="on">truecolor</button>
+      <button data-mode="1">crimson</button>
+      <button data-mode="2">duotone</button>
+      <button data-mode="3">matrix</button>
+      <button data-mode="4">amber</button>
+      <button data-mode="5">mono</button>
+    </div>
+    <div class="row colors" id="duoRow"><label>Duotone / mono colors</label><span><input id="colA" type="color" value="#f2f2f2"><input id="colB" type="color" value="#1b2bff"></span></div>
+    <div class="row"><label>Background (original) <output id="bgV"></output></label><input id="bg" type="range" min="0" max="0.6" step="0.01" value="0.08"></div>
+
+    <h2>// fx</h2>
+    <div class="row"><label>Glow <output id="glowV"></output></label><input id="glow" type="range" min="0" max="1.5" step="0.05" value="0.45"></div>
+    <div class="row"><label>Scanlines <output id="scanV"></output></label><input id="scan" type="range" min="0" max="1" step="0.05" value="0.25"></div>
+    <div class="row"><label>Chromatic <output id="chromaV"></output></label><input id="chroma" type="range" min="0" max="6" step="0.25" value="0.75"></div>
+    <div class="row"><label>Glitch <output id="glitchV"></output></label><input id="glitch" type="range" min="0" max="1" step="0.05" value="0"></div>
+    <div class="row"><label>Vignette <output id="vigV"></output></label><input id="vig" type="range" min="0" max="1" step="0.05" value="0.35"></div>
+
+    <h2>// export</h2>
+    <div class="row"><label>Resolution</label>
+      <select id="res">
+        <option value="720">720p</option>
+        <option value="1080" selected>1080p</option>
+        <option value="1440">1440p</option>
+        <option value="0">source size</option>
+      </select>
+    </div>
+    <div class="row check"><label><input id="audio" type="checkbox" checked> Include audio</label></div>
+    <div class="export">
+      <button id="rec" class="btn primary" disabled>Export video</button>
+      <button id="snap" class="btn" disabled>PNG frame</button>
+    </div>
+    <div class="progress" id="progress" hidden><div id="bar"></div><span id="progText"></span></div>
+    <p class="muted small" id="fmt"></p>
+    <button id="reset" class="link">reset settings</button>
+  </aside>
+</main>
+
+<video id="src" playsinline crossorigin="anonymous" hidden></video>
+<script src="app.js"></script>
+</body>
+</html>
