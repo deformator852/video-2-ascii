@@ -6,11 +6,12 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('out');
 const video = $('src');
 
+const TOUCH = matchMedia('(pointer: coarse)').matches;
 const DEFAULTS = {
   cols: 150, aspect: 1.7, ramp: ' .-:=+*LCQ0#@', bold: true, invert: false,
   contrast: 1.35, bright: 0.04, gamma: 1.1, sat: 1.3,
   mode: 0, colA: '#f2f2f2', colB: '#1b2bff', bg: 0.08,
-  glow: 0.45, scan: 0.25, chroma: 0.75, glitch: 0, vig: 0.35, res: '1080', audio: true,
+  glow: 0.45, scan: 0.25, chroma: 0.75, glitch: 0, vig: 0.35, res: TOUCH ? '720' : '1080', audio: true, // phones: lighter default
 };
 const cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('ascii-cfg') || '{}') };
 const save = () => localStorage.setItem('ascii-cfg', JSON.stringify(cfg));
@@ -383,7 +384,9 @@ async function startRecording() {
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   recorder.onstop = () => {
     stream.getVideoTracks().forEach((t) => t.stop());
-    download(new Blob(chunks, { type: picked[0].split(';')[0] }), `ascii-${Date.now()}.${picked[1]}`);
+    const blob = new Blob(chunks, { type: picked[0].split(';')[0] });
+    showResult(blob, `ascii-${Date.now()}.${picked[1]}`);
+    if (!TOUCH) download(blob, lastResult.name); // phones block downloads outside a tap: use the buttons
     recorder = null;
     video.loop = true;
     setRecUI(false);
@@ -407,13 +410,41 @@ function setRecUI(on) {
   b.classList.toggle('recording', on);
   b.textContent = on ? 'Stop' : camStream ? 'Record' : 'Export video';
   $('progress').hidden = !on;
+  if (on) $('result').hidden = true;
   $('bar').style.width = '0';
   $('progText').textContent = camStream ? 'recording webcam…' : '';
   $('file').disabled = on; $('cam').disabled = on;
 }
 $('rec').onclick = () => (recorder ? recorder.stop() : startRecording());
 
-$('snap').onclick = () => canvas.toBlob((b) => download(b, `ascii-${Date.now()}.png`), 'image/png');
+// ---------- saving results (desktop: download, phones: share sheet → Photos) ----------
+let lastResult = null;
+function showResult(blob, name) {
+  lastResult = { blob, name };
+  const file = new File([blob], name, { type: blob.type });
+  $('share').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+  $('result').hidden = false;
+}
+$('save').onclick = () => lastResult && download(lastResult.blob, lastResult.name);
+$('share').onclick = () => {
+  if (!lastResult) return;
+  const file = new File([lastResult.blob], lastResult.name, { type: lastResult.blob.type });
+  navigator.share({ files: [file] }).catch(() => {});
+};
+
+// PNG is built synchronously so the tap still counts as a user gesture for share/download
+function canvasBlob() {
+  const [head, b64] = canvas.toDataURL('image/png').split(',');
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: head.slice(5, head.indexOf(';')) });
+}
+$('snap').onclick = () => {
+  const blob = canvasBlob(), name = `ascii-${Date.now()}.png`;
+  const file = new File([blob], name, { type: 'image/png' });
+  if (TOUCH && navigator.canShare?.({ files: [file] })) navigator.share({ files: [file] }).catch(() => {});
+  else download(blob, name);
+};
 
 // ---------- controls ----------
 const RANGES = { cols: 0, aspect: 2, contrast: 2, bright: 2, gamma: 2, sat: 2, bg: 2, glow: 2, scan: 2, chroma: 2, glitch: 2, vig: 2 };
@@ -470,6 +501,18 @@ stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.
 stage.addEventListener('dragleave', (e) => { if (!stage.contains(e.relatedTarget)) stage.classList.remove('dragging'); });
 stage.addEventListener('drop', (e) => { e.preventDefault(); stage.classList.remove('dragging'); loadFile(e.dataTransfer.files[0]); });
 $('drop').onclick = () => $('file').click();
+if (TOUCH) {
+  document.querySelector('.drop-art').textContent = [
+    '  ┌──────────────────────────────┐',
+    '  │     tap to choose a video    │',
+    '  │   or photo · mp4 mov · jpg   │',
+    '  └──────────────────────────────┘',
+  ].join('\n');
+}
+// sticky preview sits right under the (variable-height) header on phones
+const setBarH = () => document.documentElement.style.setProperty('--bar-h', `${document.querySelector('.bar').offsetHeight}px`);
+new ResizeObserver(setBarH).observe(document.querySelector('.bar'));
+setBarH();
 $('drop').style.cursor = 'pointer';
 
 // ---------- PWA ----------

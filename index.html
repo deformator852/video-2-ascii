@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ascii.cam — video to ASCII</title>
 <meta name="theme-color" content="#0b0c10">
 <meta name="description" content="Turn video, photos and your webcam into colored ASCII. Works offline.">
@@ -15,7 +15,7 @@
 </head>
 <body>
 <header class="bar">
-  <div class="brand"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><b>ascii_edit.py</b><span class="muted">— runs in your browser, no server</span></div>
+  <div class="brand"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><b>ascii_edit.py</b><span class="muted tagline">— runs in your browser, no server</span></div>
   <div class="bar-actions">
     <button id="install" class="btn" hidden>Install</button>
     <label class="btn">
@@ -99,6 +99,10 @@
     <div class="export">
       <button id="rec" class="btn primary" disabled>Export video</button>
       <button id="snap" class="btn" disabled>PNG frame</button>
+    </div>
+    <div class="result" id="result" hidden>
+      <button id="save" class="btn">Save video</button>
+      <button id="share" class="btn" hidden>Share / Save to Photos</button>
     </div>
     <div class="progress" id="progress" hidden><div id="bar"></div><span id="progText"></span></div>
     <p class="muted small" id="fmt"></p>
