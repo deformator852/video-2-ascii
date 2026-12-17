@@ -28,6 +28,7 @@
 <main class="layout">
   <section class="stage" id="stage">
     <canvas id="out"></canvas>
+    <div class="toast" id="toast" hidden></div>
     <div class="drop" id="drop">
       <pre class="drop-art">
   ┌──────────────────────────────┐
@@ -38,6 +39,7 @@
     </div>
     <div class="transport" id="transport" hidden>
       <button id="play" class="icon" title="Space">▶</button>
+      <button id="mute" class="icon" title="Sound">🔊</button>
       <input id="seek" type="range" min="0" max="1000" value="0">
       <span id="time" class="muted">0:00 / 0:00</span>
     </div>
@@ -110,7 +112,8 @@
   </aside>
 </main>
 
-<video id="src" playsinline crossorigin="anonymous" hidden></video>
+<!-- not display:none: iOS Safari stops decoding frames of hidden videos -->
+<video id="src" playsinline preload="auto"></video>
 <script src="app.js"></script>
 </body>
 </html>

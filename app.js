@@ -230,7 +230,9 @@ function loadFile(file) {
     img.src = url;
     return;
   }
+  hideToast();
   video.srcObject = null;
+  video.muted = false; autoMuted = false;
   video.src = url;
   video.loop = true;
   video.onloadedmetadata = () => {
@@ -238,6 +240,15 @@ function loadFile(file) {
     play();
   };
 }
+
+// The browser can't decode the file (e.g. HEVC on Android/Firefox, or an audio codec it lacks)
+video.addEventListener('error', () => {
+  if (camStream || !video.getAttribute('src')) return;
+  const code = video.error?.code;
+  showToast(code === 4 || code === 3
+    ? 'This browser can\'t decode this video (unsupported video or audio codec). Try another browser, or convert it to a regular H.264 MP4.'
+    : 'Could not load this video: ' + (video.error?.message || 'unknown error'));
+});
 
 async function startCam() {
   if (recorder) return;
@@ -250,7 +261,7 @@ async function startCam() {
     await video.play();
     onSourceReady(video, video.videoWidth, video.videoHeight, true);
   } catch (e) {
-    alert('Could not open the webcam: ' + e.message);
+    showToast('Could not open the webcam: ' + e.message);
   }
 }
 
@@ -267,11 +278,28 @@ function ensureAudio() {
   } catch (e) { console.warn('audio routing failed', e); audioCtx = null; }
 }
 
+// Phones block autoplay with sound outside a tap: fall back to muted playback
+// so the preview still runs, and unmute on the user's next tap.
+let autoMuted = false;
 function play() {
-  if (!camStream) { ensureAudio(); audioCtx?.resume(); }
-  video.muted = !!camStream;
-  video.play().catch(() => {});
+  if (camStream) { video.muted = true; return video.play().catch(() => {}); }
+  audioCtx?.resume();
+  return video.play().catch((e) => {
+    if (e.name !== 'NotAllowedError' || video.muted) return;
+    video.muted = true; autoMuted = true; updateMute();
+    return video.play().catch(() => {});
+  });
 }
+function updateMute() { $('mute').textContent = video.muted ? '🔇' : '🔊'; }
+$('mute').onclick = () => { video.muted = !video.muted; autoMuted = false; audioCtx?.resume(); updateMute(); };
+
+// ---------- visible errors ----------
+function showToast(msg) { $('toast').textContent = msg; $('toast').hidden = false; }
+function hideToast() { $('toast').hidden = true; }
+$('toast').onclick = hideToast;
+window.addEventListener('error', (e) => showToast('Error: ' + (e.message || e.error)));
+window.addEventListener('unhandledrejection', (e) => showToast('Error: ' + (e.reason?.message || e.reason)));
+canvas.addEventListener('webglcontextlost', () => showToast('The GPU context was lost (the phone may have freed memory). Reload the page.'));
 
 // ---------- render loop ----------
 function hex(c) { return [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255); }
@@ -340,7 +368,13 @@ function updateTransport() {
     $('progText').textContent = `recording… ${Math.round(p * 100)}%`;
   }
 }
-$('play').onclick = () => (video.paused ? play() : video.pause());
+$('play').onclick = () => {
+  if (autoMuted) { // first tap after a muted autoplay: just turn the sound on, keep playing
+    video.muted = false; autoMuted = false; updateMute();
+    if (!video.paused) return;
+  }
+  video.paused ? play() : video.pause();
+};
 $('seek').addEventListener('input', () => { seeking = true; if (video.duration) video.currentTime = ($('seek').value / 1000) * video.duration; });
 $('seek').addEventListener('change', () => { seeking = false; });
 document.addEventListener('keydown', (e) => {
@@ -373,7 +407,11 @@ function download(blob, name) {
 async function startRecording() {
   if (!picked) return;
   const fromFile = !camStream;
-  const stream = canvas.captureStream(fromFile ? 30 : 30);
+  if (fromFile && cfg.audio) {
+    ensureAudio(); audioCtx?.resume();
+    video.muted = false; autoMuted = false; updateMute();
+  }
+  const stream = canvas.captureStream(30);
   if (cfg.audio) {
     if (fromFile && audioDest) audioDest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
     if (!fromFile) camStream.getAudioTracks().forEach((t) => stream.addTrack(t));

@@ -98,6 +98,13 @@ input[type=text] { margin-top: 6px; }
 #bar { height: 100%; width: 0; background: #ffffff22; }
 #progText { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; }
 
+#src { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+.toast {
+  position: absolute; left: 50%; top: 16px; transform: translateX(-50%); z-index: 5; max-width: min(520px, 92%);
+  background: #2a1114; border: 1px solid var(--hot); color: #ffd7db; padding: 10px 14px; border-radius: 8px;
+  font-size: 12px; line-height: 1.5; cursor: pointer;
+}
+.toast[hidden] { display: none; }
 .result { display: flex; gap: 8px; margin-top: 10px; }
 .result[hidden] { display: none; }
 .result .btn { flex: 1; }
