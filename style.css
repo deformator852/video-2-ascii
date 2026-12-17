@@ -104,6 +104,8 @@ input[type=text] { margin-top: 6px; }
   background: #2a1114; border: 1px solid var(--hot); color: #ffd7db; padding: 10px 14px; border-radius: 8px;
   font-size: 12px; line-height: 1.5; cursor: pointer;
 }
+.toast.info { background: #14171f; border-color: #3a3f4c; color: var(--text); }
+.toast.warn { background: #2a2210; border-color: #f0b429; color: #ffe8b0; }
 .toast[hidden] { display: none; }
 .result { display: flex; gap: 8px; margin-top: 10px; }
 .result[hidden] { display: none; }

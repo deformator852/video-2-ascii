@@ -218,36 +218,118 @@ function onSourceReady(el, w, h, isVideo) {
   $('rec').textContent = camStream ? 'Record' : 'Export video';
 }
 
-function loadFile(file) {
-  if (!file) return;
-  if (recorder) return;
+// ---------- file preflight: find decode problems before playback, not mid-clip ----------
+let loadToken = 0;
+let srcHasAudio = true;
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+
+function videoErrorMsg() {
+  const code = video.error?.code;
+  return code === 3 || code === 4
+    ? 'This browser can\'t read this video: the file is damaged or uses an unsupported codec. Try converting it to a regular H.264 MP4.'
+    : 'Could not load this video: ' + (video.error?.message || 'unknown error');
+}
+
+// Decode the whole audio track up front (at 8 kHz to keep memory low).
+// → { state: 'ok' | 'none' | 'broken' | 'unknown', stripped?: ArrayBuffer }
+async function checkAudio(file) {
+  if (file.size > 400e6) return { state: 'unknown' };
+  let buf;
+  try { buf = await file.arrayBuffer(); } catch { return { state: 'unknown' }; }
+  let info = null;
+  try { info = Mp4.parse(buf); } catch {}
+  if (info && !info.tracks.some((t) => t.kind === 'soun')) return { state: 'none' };
+  try {
+    await withTimeout(new OfflineAudioContext(1, 1, 8000).decodeAudioData(buf.slice(0)), 30000);
+    return { state: 'ok' };
+  } catch (e) {
+    if (e.message === 'timeout' || !info) return { state: 'unknown' }; // e.g. WebM: can't tell "no audio" from "broken"
+    let stripped = null;
+    try { stripped = Mp4.stripAudio(buf, info); } catch {}
+    return { state: 'broken', stripped };
+  }
+}
+
+// Load into the <video> and seek to the middle and the end: decode errors show up now, not mid-playback.
+function checkVideo(url) {
+  return new Promise((resolve) => {
+    let done = false;
+    const fin = (r) => {
+      if (done) return;
+      done = true; clearTimeout(timer); video.removeEventListener('error', onErr); resolve(r);
+    };
+    const onErr = () => fin({ ok: false, msg: videoErrorMsg() });
+    const timer = setTimeout(() => fin({ ok: false, msg: 'The video did not load. The file may be damaged or in a format this browser cannot play.' }), 20000);
+    const seek = (t) => new Promise((r) => {
+      video.addEventListener('seeked', r, { once: true });
+      setTimeout(r, 3000); // some mobile browsers don't seek before playback: don't block on it
+      video.currentTime = t;
+    });
+    video.addEventListener('error', onErr);
+    video.srcObject = null;
+    video.muted = true;
+    video.src = url;
+    video.addEventListener('loadedmetadata', async () => {
+      if (!video.videoWidth) return fin({ ok: false, msg: 'This file has no video track this browser can read.' });
+      const d = video.duration;
+      for (const t of isFinite(d) && d > 1 ? [d / 2, Math.max(0, d - 0.3), 0] : [0]) {
+        if (done) return;
+        await seek(t);
+      }
+      fin({ ok: true });
+    }, { once: true });
+  });
+}
+
+async function loadFile(file) {
+  if (!file || recorder) return;
+  const token = ++loadToken;
   stopCam();
-  const url = URL.createObjectURL(file);
   if (file.type.startsWith('image/')) {
+    hideToast();
     video.pause();
     const img = new Image();
-    img.onload = () => onSourceReady(img, img.naturalWidth, img.naturalHeight, false);
-    img.src = url;
+    img.onload = () => token === loadToken && onSourceReady(img, img.naturalWidth, img.naturalHeight, false);
+    img.onerror = () => showToast('Could not open this image.');
+    img.src = URL.createObjectURL(file);
     return;
   }
-  hideToast();
-  video.srcObject = null;
-  video.muted = false; autoMuted = false;
-  video.src = url;
+
+  video.pause();
+  $('rec').disabled = true;
+  showToast('Checking the file…', 'info');
+
+  const audio = await checkAudio(file);
+  if (token !== loadToken) return;
+  let blob = file, note = null;
+  srcHasAudio = audio.state !== 'none';
+  if (audio.state === 'broken') {
+    if (audio.stripped) {
+      blob = new Blob([audio.stripped], { type: 'video/mp4' });
+      srcHasAudio = false;
+      note = 'This browser can\'t decode the audio in this file, so it will play and export without sound. Open it in Chrome to keep the audio.';
+    } else {
+      note = 'This browser can\'t decode the audio in this file. If playback fails, try Chrome or convert it to an H.264/AAC MP4.';
+    }
+  }
+
+  const res = await checkVideo(URL.createObjectURL(blob));
+  if (token !== loadToken) return;
+  if (!res.ok) { showToast(res.msg, 'error'); return; }
+  if (note) showToast(note, 'warn'); else hideToast();
+
+  video.muted = false; autoMuted = false; updateMute();
   video.loop = true;
-  video.onloadedmetadata = () => {
-    onSourceReady(video, video.videoWidth, video.videoHeight, true);
-    play();
-  };
+  video.currentTime = 0;
+  onSourceReady(video, video.videoWidth, video.videoHeight, true);
+  play();
 }
 
 // The browser can't decode the file (e.g. HEVC on Android/Firefox, or an audio codec it lacks)
+// Errors after the preflight (e.g. a damaged chunk mid-file)
 video.addEventListener('error', () => {
   if (camStream || !video.getAttribute('src')) return;
-  const code = video.error?.code;
-  showToast(code === 4 || code === 3
-    ? 'This browser can\'t decode this video (unsupported video or audio codec). Try another browser, or convert it to a regular H.264 MP4.'
-    : 'Could not load this video: ' + (video.error?.message || 'unknown error'));
+  showToast(videoErrorMsg());
 });
 
 async function startCam() {
@@ -294,7 +376,7 @@ function updateMute() { $('mute').textContent = video.muted ? '🔇' : '🔊'; }
 $('mute').onclick = () => { video.muted = !video.muted; autoMuted = false; audioCtx?.resume(); updateMute(); };
 
 // ---------- visible errors ----------
-function showToast(msg) { $('toast').textContent = msg; $('toast').hidden = false; }
+function showToast(msg, kind = 'error') { const t = $('toast'); t.textContent = msg; t.className = 'toast ' + kind; t.hidden = false; }
 function hideToast() { $('toast').hidden = true; }
 $('toast').onclick = hideToast;
 window.addEventListener('error', (e) => showToast('Error: ' + (e.message || e.error)));
@@ -407,13 +489,13 @@ function download(blob, name) {
 async function startRecording() {
   if (!picked) return;
   const fromFile = !camStream;
-  if (fromFile && cfg.audio) {
+  if (fromFile && cfg.audio && srcHasAudio) {
     ensureAudio(); audioCtx?.resume();
     video.muted = false; autoMuted = false; updateMute();
   }
   const stream = canvas.captureStream(30);
   if (cfg.audio) {
-    if (fromFile && audioDest) audioDest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+    if (fromFile && audioDest && srcHasAudio) audioDest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
     if (!fromFile) camStream.getAudioTracks().forEach((t) => stream.addTrack(t));
   }
   const bps = Math.round(canvas.width * canvas.height * 30 * 0.25); // generous: ASCII has lots of edges

@@ -1,9 +1,10 @@
 // Offline app shell. Bump VERSION on every deploy so clients pick up new files.
-const VERSION = 'ascii-v4';
+const VERSION = 'ascii-v5';
 const SHELL = [
   './',
   './index.html',
   './style.css',
+  './mp4.js',
   './app.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
