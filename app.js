@@ -231,7 +231,8 @@ function videoErrorMsg() {
 }
 
 // Decode the whole audio track up front (at 8 kHz to keep memory low).
-// → { state: 'ok' | 'none' | 'broken' | 'unknown', stripped?: ArrayBuffer }
+// → { state: 'ok' | 'none' | 'repaired' | 'broken' | 'unknown', fixed?: ArrayBuffer }
+const decodeAudio = (buf) => withTimeout(new OfflineAudioContext(1, 1, 8000).decodeAudioData(buf.slice(0)), 30000);
 async function checkAudio(file) {
   if (file.size > 400e6) return { state: 'unknown' };
   let buf;
@@ -240,13 +241,17 @@ async function checkAudio(file) {
   try { info = Mp4.parse(buf); } catch {}
   if (info && !info.tracks.some((t) => t.kind === 'soun')) return { state: 'none' };
   try {
-    await withTimeout(new OfflineAudioContext(1, 1, 8000).decodeAudioData(buf.slice(0)), 30000);
+    await decodeAudio(buf);
     return { state: 'ok' };
   } catch (e) {
     if (e.message === 'timeout' || !info) return { state: 'unknown' }; // e.g. WebM: can't tell "no audio" from "broken"
-    let stripped = null;
-    try { stripped = Mp4.stripAudio(buf, info); } catch {}
-    return { state: 'broken', stripped };
+    try {
+      const fixed = Mp4.repairAac(buf, info);
+      if (fixed) { await decodeAudio(fixed); return { state: 'repaired', fixed }; }
+    } catch {} // repair didn't help: drop the sound instead
+    let fixed = null;
+    try { fixed = Mp4.stripAudio(buf, info); } catch {}
+    return { state: 'broken', fixed };
   }
 }
 
@@ -303,9 +308,9 @@ async function loadFile(file) {
   if (token !== loadToken) return;
   let blob = file, note = null;
   srcHasAudio = audio.state !== 'none';
+  if (audio.fixed) blob = new Blob([audio.fixed], { type: 'video/mp4' });
   if (audio.state === 'broken') {
-    if (audio.stripped) {
-      blob = new Blob([audio.stripped], { type: 'video/mp4' });
+    if (audio.fixed) {
       srcHasAudio = false;
       note = 'This browser can\'t decode the audio in this file, so it will play and export without sound. Open it in Chrome to keep the audio.';
     } else {

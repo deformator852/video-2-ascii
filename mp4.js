@@ -1,5 +1,6 @@
 'use strict';
-// Minimal MP4/MOV box reader + "drop the audio track" remuxer.
+// Minimal MP4/MOV box reader with two fixes for audio the browser can't decode:
+// repairAac (keeps the sound) and, as a last resort, stripAudio.
 // Used when the browser can decode the video but not the audio of a file:
 // without this, Firefox fails the whole <video> element on an audio decode error.
 (function (root) {
@@ -79,5 +80,75 @@
     return out.buffer;
   }
 
-  root.Mp4 = { parse, stripAudio };
+  // [{ pos, size, chunk, sizeAt }] for every sample of a track (sizeAt: where its size is stored, 0 if the
+  // track uses one fixed size), or null if its tables are missing/odd
+  function samples(dv, trak) {
+    const stbl = path(dv, trak, ['mdia', 'minf', 'stbl']);
+    if (!stbl) return null;
+    const t = {};
+    for (const b of boxes(dv, stbl.body, stbl.end)) t[b.type] = b.body;
+    const co = t.stco ?? t.co64;
+    if (t.stsz === undefined || t.stsc === undefined || co === undefined) return null;
+    const fixed = dv.getUint32(t.stsz + 4), count = dv.getUint32(t.stsz + 8);
+    const runs = dv.getUint32(t.stsc + 4), chunks = dv.getUint32(co + 4);
+    const out = [];
+    for (let c = 0, r = 0; c < chunks && out.length < count; c++) {
+      while (r + 1 < runs && dv.getUint32(t.stsc + 8 + (r + 1) * 12) <= c + 1) r++;
+      let pos = t.stco !== undefined ? dv.getUint32(co + 8 + c * 4) : Number(dv.getBigUint64(co + 8 + c * 8));
+      for (let k = dv.getUint32(t.stsc + 12 + r * 12); k > 0 && out.length < count; k--) {
+        const size = fixed || dv.getUint32(t.stsz + 12 + out.length * 4);
+        if (pos + size > dv.byteLength) return null;
+        out.push({ pos, size, chunk: c, sizeAt: fixed ? 0 : t.stsz + 12 + out.length * 4 });
+        pos += size;
+      }
+    }
+    return out;
+  }
+
+  const PCE = 5; // AAC program_config_element: redefines the channel layout
+  const SILENCE = { // complete silent AAC-LC frames
+    1: [0x00, 0xc8, 0x00, 0x80, 0x23, 0x80],
+    2: [0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80],
+  };
+
+  // Some encoders (seen with recent Lavc builds) end the track with a few empty AAC frames that declare a
+  // different channel layout (a PCE with two LFE channels). Chrome tolerates them, Firefox aborts the whole
+  // video there. Swap just those frames for valid silent ones; the rest of the sound is untouched.
+  // Returns a fixed copy, or null if there is nothing to fix.
+  function repairAac(buf, info = parse(buf)) {
+    if (!info || info.fragmented) return null;
+    const dv = new DataView(buf);
+    const src = new Uint8Array(buf);
+    const out = new Uint8Array(buf.slice(0));
+    const odv = new DataView(out.buffer);
+    let fixed = 0;
+    for (const t of info.tracks.filter((x) => x.kind === 'soun')) {
+      const trak = { body: t.start + 8, end: t.end };
+      const stsd = path(dv, trak, ['mdia', 'minf', 'stbl', 'stsd']);
+      const entry = stsd && boxes(dv, stsd.body + 8, stsd.end)[0];
+      if (!entry || entry.type !== 'mp4a') continue;
+      const silence = SILENCE[dv.getUint16(entry.body + 16)];
+      const list = samples(dv, trak);
+      if (!silence || !list) continue;
+      const isBad = (s) => s.sizeAt && s.size >= silence.length && src[s.pos] >> 5 === PCE;
+      const bad = list.filter(isBad);
+      if (!bad.length || bad.length > list.length * 0.05) continue; // PCE all over = the file's real layout
+      // Firefox also rejects padding after a frame, so store the new, shorter size. Samples in a chunk
+      // are contiguous: everything after a replaced frame in the same chunk moves up.
+      const touched = new Set(bad.map((s) => s.chunk));
+      let chunk = -1, w = 0;
+      for (const s of list) {
+        if (!touched.has(s.chunk)) continue;
+        if (s.chunk !== chunk) { chunk = s.chunk; w = s.pos; }
+        const data = isBad(s) ? silence : src.subarray(s.pos, s.pos + s.size);
+        out.set(data, w);
+        odv.setUint32(s.sizeAt, data.length);
+        w += data.length;
+      }
+      fixed += bad.length;
+    }
+    return fixed ? out.buffer : null;
+  }
+
+  root.Mp4 = { parse, repairAac, stripAudio };
 })(typeof window !== 'undefined' ? window : globalThis);

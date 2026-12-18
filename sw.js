@@ -1,5 +1,5 @@
 // Offline app shell. Bump VERSION on every deploy so clients pick up new files.
-const VERSION = 'ascii-v5';
+const VERSION = 'ascii-v6';
 const SHELL = [
   './',
   './index.html',
@@ -25,18 +25,22 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Stale-while-revalidate for same-origin GETs; pages fall back to the cached shell offline.
+// Network first, so a deploy is visible right away; the cache is the offline fallback.
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  const key = req.mode === 'navigate' ? './index.html' : req;
   e.respondWith(
     caches.open(VERSION).then(async (cache) => {
-      const key = req.mode === 'navigate' ? './index.html' : req;
-      const cached = await cache.match(key, { ignoreSearch: true });
-      const network = fetch(req)
-        .then((res) => { if (res.ok) cache.put(key, res.clone()); return res; })
-        .catch(() => cached);
-      return cached || network;
+      try {
+        const res = await fetch(req);
+        if (res.ok) e.waitUntil(cache.put(key, res.clone()));
+        return res;
+      } catch (err) {
+        const cached = await cache.match(key, { ignoreSearch: true });
+        if (cached) return cached;
+        throw err;
+      }
     }),
   );
 });
